@@ -3,289 +3,305 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>小游戏 - 抵达绿圈</title>
+<title>迷宫逃生 · 70×70m</title>
 <style>
-  * { margin: 0; padding: 0; box-sizing: border-box; }
+  * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   body {
-    display: flex; flex-direction: column;
-    align-items: center; justify-content: center;
-    min-height: 100vh; background: #1a1a2e;
-    font-family: 'WenQuanYi Micro Hei', sans-serif;
-    overflow: hidden;
+    display: flex; flex-direction: column; align-items: center;
+    min-height: 100vh; background: #12121f; padding: 12px;
+    font-family: 'WenQuanYi Micro Hei', system-ui, sans-serif;
   }
-  h1 { color: #e0e0e0; margin-bottom: 10px; font-size: 22px; }
-  #info { color: #aaa; margin-bottom: 8px; font-size: 14px; }
+  .bar {
+    width: 100%; max-width: 560px; display: flex; align-items: center;
+    justify-content: space-between; margin-bottom: 10px; gap: 10px;
+  }
+  .bar h1 { color: #e8e8f0; font-size: 18px; white-space: nowrap; }
+  .bar .stat { color: #8ea3c0; font-size: 13px; text-align: right; }
+  .bar .stat b { color: #f1c40f; font-size: 15px; }
+  #wrap { position: relative; width: 100%; max-width: 560px; }
   canvas {
-    border: 2px solid #444;
-    border-radius: 8px;
-    background: #16213e;
-    touch-action: none;
+    width: 100%; display: block; border: 2px solid #33334d;
+    border-radius: 10px; background: #1b1b2e;
+    touch-action: none; cursor: pointer;
   }
-  #hint { color: #666; margin-top: 10px; font-size: 12px; }
-  /* 移动端方向键 */
-  #pad {
-    display: none;
-    margin-top: 16px;
-    gap: 4px;
-    grid-template-columns: repeat(3, 60px);
-    grid-template-rows: repeat(3, 60px);
+  #tip {
+    width: 100%; max-width: 560px; margin-top: 10px;
+    color: #6f7f9a; font-size: 12px; line-height: 1.7;
   }
-  #pad button {
-    width: 60px; height: 60px;
-    font-size: 24px;
-    border: none; border-radius: 10px;
-    background: #0f3460; color: #e0e0e0;
-    cursor: pointer;
-    user-select: none;
-    -webkit-user-select: none;
-  }
-  #pad button:active { background: #1a5a9e; }
-  .pad-up    { grid-column: 2; grid-row: 1; }
-  .pad-left  { grid-column: 1; grid-row: 2; }
-  .pad-down  { grid-column: 2; grid-row: 2; }
-  .pad-right { grid-column: 3; grid-row: 2; }
-
-  @media (max-width: 600px) {
-    #pad { display: grid; }
-  }
+  #tip span { display: inline-block; margin-right: 12px; }
+  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 2px; vertical-align: middle; margin-right: 4px; }
 </style>
 </head>
 <body>
-<h1>🎮 抵达绿圈</h1>
-<div id="info">用 WASD / 方向键 或 屏幕按钮 移动</div>
-<canvas id="game" width="480" height="480"></canvas>
-<div id="hint">🔵 你 · 🔴 敌人 · 🟢 终点</div>
-
-<div id="pad">
-  <button class="pad-up"    ontouchstart="move('up')"    onmousedown="move('up')">▲</button>
-  <button class="pad-left"  ontouchstart="move('left')"  onmousedown="move('left')">◀</button>
-  <button class="pad-down"  ontouchstart="move('down')"  onmousedown="move('down')">▼</button>
-  <button class="pad-right" ontouchstart="move('right')" onmousedown="move('right')">▶</button>
+<div class="bar">
+  <h1>迷宫逃生</h1>
+  <div class="stat">用时 <b id="time">0.0</b>s · 地图 70×70m</div>
+</div>
+<div id="wrap"><canvas id="game" width="560" height="560"></canvas></div>
+<div id="tip">
+  <span><i class="dot" style="background:#3498db;border-radius:50%"></i>你（按住拖动）</span>
+  <span><i class="dot" style="background:#e74c3c"></i>敌人 ×4</span>
+  <span><i class="dot" style="background:#2ecc71;border-radius:50%"></i>终点</span>
+  <span><i class="dot" style="background:#5a6b8c"></i>墙</span>
 </div>
 
 <script>
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
-const W = canvas.width, H = canvas.height;
-const TILE = 40;          // 格子大小
-const COLS = W / TILE;    // 12
-const ROWS = H / TILE;    // 12
+const SIZE = canvas.width;            // 画布像素
+const M = 70;                         // 地图 70 米
+const S = SIZE / M;                   // 1 米对应像素 = 8
+const timeEl = document.getElementById('time');
 
-// ---------- 游戏状态 ----------
-let player, enemies, goal, state, msg;
-let enemyTimer = 0;
-const ENEMY_SPEED = 0.04;  // 每帧移动概率（越小越慢）
+// ---------- 迷宫生成（奇数网格 DFS，保证全连通） ----------
+// 墙网格：15×15 单元，每单元 4.66m；1=墙 0=路
+const N = 15;
+let grid = [];
+function genMaze() {
+  grid = Array.from({length: N}, () => Array(N).fill(1));
+  const stack = [[1,1]];
+  grid[1][1] = 0;
+  const dirs = [[0,-2],[0,2],[-2,0],[2,0]];
+  while (stack.length) {
+    const [cy, cx] = stack[stack.length - 1];
+    const opts = [];
+    for (const [dy, dx] of dirs) {
+      const ny = cy + dy, nx = cx + dx;
+      if (ny > 0 && ny < N-1 && nx > 0 && nx < N-1 && grid[ny][nx] === 1)
+        opts.push([ny, nx, dy/2, dx/2]);
+    }
+    if (!opts.length) { stack.pop(); continue; }
+    const [ny, nx, wy, wx] = opts[Math.floor(Math.random() * opts.length)];
+    grid[cy + wy][cx + wx] = 0;
+    grid[ny][nx] = 0;
+    stack.push([ny, nx]);
+  }
+  // 打通一些死胡同，形成环路，更好玩
+  for (let i = 0; i < 18; i++) {
+    const y = 1 + Math.floor(Math.random() * (N-2));
+    const x = 1 + Math.floor(Math.random() * (N-2));
+    if (grid[y][x] === 1) {
+      const near = [[y-1,x],[y+1,x],[y,x-1],[y,x+1]].filter(([a,b]) =>
+        a>0 && a<N-1 && b>0 && b<N-1 && grid[a][b] === 0);
+      if (near.length >= 2) grid[y][x] = 0;
+    }
+  }
+}
+// 墙矩形（米制），用于碰撞
+let walls = [];
+function buildWalls() {
+  walls = [];
+  const cw = M / N;   // 每格米数 ≈ 4.667
+  for (let r = 0; r < N; r++)
+    for (let c = 0; c < N; c++)
+      if (grid[r][c] === 1)
+        walls.push({ x: c*cw, y: r*cw, w: cw, h: cw });
+}
+const cellCenter = (i) => (i + 0.5) * (M / N);
 
-function rand(a, b) { return Math.floor(Math.random() * (b - a + 1)) + a; }
+// ---------- 状态 ----------
+const R = 1.1;        // 玩家/敌人半径（米）
+let player, enemies, goal, state, startTime, lastT;
 
-function init() {
-  player = { x: 1, y: 1 };
-  goal   = { x: COLS - 2, y: ROWS - 2 };
+function rand(a,b){ return a + Math.random()*(b-a); }
+
+function reset() {
+  genMaze();
+  buildWalls();
+  player = { x: cellCenter(1), y: cellCenter(1) };
+  goal   = { x: cellCenter(N-2), y: cellCenter(N-2) };
   enemies = [];
-  for (let i = 0; i < 4; i++) {
-    enemies.push(spawnEnemy());
+  while (enemies.length < 4) {
+    const e = {
+      x: cellCenter(2 + Math.floor(Math.random()*(N-4))),
+      y: cellCenter(2 + Math.floor(Math.random()*(N-4))),
+      vx: 0, vy: 0, sp: rand(2.2, 3.4), t: Math.random()*2
+    };
+    if (Math.hypot(e.x-player.x, e.y-player.y) < 12) continue;
+    if (Math.hypot(e.x-goal.x,   e.y-goal.y)   < 8)  continue;
+    enemies.push(e);
   }
-  state = 'play'; // play | dead | win
-  msg = '';
+  state = 'play';
+  startTime = performance.now();
 }
 
-function spawnEnemy() {
-  let ex, ey;
-  do {
-    ex = rand(2, COLS - 2);
-    ey = rand(2, ROWS - 2);
-  } while (
-    (ex === player.x && ey === player.y) ||
-    (ex === goal.x && ey === goal.y)
-  );
-  const dirs = [[1,0],[-1,0],[0,1],[0,-1]];
-  const [dx, dy] = dirs[rand(0,3)];
-  return { x: ex, y: ey, dx, dy };
+// ---------- 碰撞 ----------
+function hitWall(x, y, r) {
+  for (const w of walls) {
+    const cx = Math.max(w.x, Math.min(x, w.x + w.w));
+    const cy = Math.max(w.y, Math.min(y, w.y + w.h));
+    if (Math.hypot(x-cx, y-cy) < r) return true;
+  }
+  return false;
+}
+function moveEntity(ent, dx, dy, r) {
+  if (dx !== 0 && !hitWall(ent.x + dx, ent.y, r)) ent.x += dx;
+  if (dy !== 0 && !hitWall(ent.x, ent.y + dy, r)) ent.y += dy;
+  ent.x = Math.max(r, Math.min(M - r, ent.x));
+  ent.y = Math.max(r, Math.min(M - r, ent.y));
 }
 
-// ---------- 输入 ----------
-const keyMap = {
-  ArrowUp:'up', ArrowDown:'down', ArrowLeft:'left', ArrowRight:'right',
-  w:'up', s:'down', a:'left', d:'right', W:'up', S:'down', A:'left', D:'right'
-};
-
-function tryMove(dx, dy) {
-  if (state !== 'play') return;
-  const nx = player.x + dx, ny = player.y + dy;
-  if (nx >= 0 && nx < COLS && ny >= 0 && ny < ROWS) {
-    player.x = nx; player.y = ny;
+// ---------- 拖拽 ----------
+let dragging = false;
+function toMeters(ev) {
+  const rect = canvas.getBoundingClientRect();
+  const p = ev.touches ? ev.touches[0] : ev;
+  return {
+    x: (p.clientX - rect.left) / rect.width * M,
+    y: (p.clientY - rect.top) / rect.height * M
+  };
+}
+function grab(ev) {
+  if (state !== 'play') { reset(); return; }
+  const m = toMeters(ev);
+  if (Math.hypot(m.x - player.x, m.y - player.y) < 6) {
+    dragging = true;
+    ev.preventDefault();
   }
 }
-
-document.addEventListener('keydown', e => {
-  const dir = keyMap[e.key];
-  if (dir === 'up')    tryMove(0, -1);
-  if (dir === 'down')  tryMove(0,  1);
-  if (dir === 'left')  tryMove(-1, 0);
-  if (dir === 'right') tryMove(1,  0);
-});
-
-function move(dir) {
-  if (dir === 'up')    tryMove(0, -1);
-  if (dir === 'down')  tryMove(0,  1);
-  if (dir === 'left')  tryMove(-1, 0);
-  if (dir === 'right') tryMove(1,  0);
+function drag(ev) {
+  if (!dragging || state !== 'play') return;
+  const m = toMeters(ev);
+  // 分段移动，防止高速穿墙
+  const steps = 8;
+  for (let i = 1; i <= steps; i++) {
+    const tx = player.x + (m.x - player.x) * i / steps;
+    const ty = player.y + (m.y - player.y) * i / steps;
+    if (!hitWall(tx, ty, R)) { player.x = tx; player.y = ty; }
+    else break;
+  }
+  ev.preventDefault();
 }
+function release(){ dragging = false; }
+
+canvas.addEventListener('mousedown', grab);
+canvas.addEventListener('mousemove', drag);
+window.addEventListener('mouseup', release);
+canvas.addEventListener('touchstart', grab, {passive:false});
+canvas.addEventListener('touchmove',  drag,  {passive:false});
+canvas.addEventListener('touchend', release);
 
 // ---------- 敌人 AI ----------
-function updateEnemies() {
-  if (state !== 'play') return;
-  enemyTimer++;
-  // 每隔几帧尝试移动一次
-  if (enemyTimer < 12) return;
-  enemyTimer = 0;
-
-  enemies.forEach(e => {
-    if (Math.random() > 0.65) {
-      // 随机转向
+function updateEnemies(dt) {
+  for (const e of enemies) {
+    e.t -= dt;
+    if (e.t <= 0) {
+      // 选一个能走的方向（优先朝玩家，带随机性）
       const dirs = [[1,0],[-1,0],[0,1],[0,-1]];
-      const [dx, dy] = dirs[rand(0,3)];
-      e.dx = dx; e.dy = dy;
+      const toP = Math.atan2(player.y - e.y, player.x - e.x);
+      dirs.sort((a,b) => {
+        const da = Math.abs(Math.atan2(a[1],a[0]) - toP);
+        const db = Math.abs(Math.atan2(b[1],b[0]) - toP);
+        return (Math.random()<0.6 ? da-db : db-da);
+      });
+      let done = false;
+      for (const [dx, dy] of dirs) {
+        if (!hitWall(e.x + dx*1.2, e.y + dy*1.2, R)) {
+          e.vx = dx * e.sp; e.vy = dy * e.sp; done = true; break;
+        }
+      }
+      if (!done) { e.vx = -e.vx; e.vy = -e.vy; }
+      e.t = rand(0.5, 1.4);
     }
-    const nx = e.x + e.dx, ny = e.y + e.dy;
-    if (nx >= 0 && nx < COLS && ny >= 0 && ny < ROWS) {
-      e.x = nx; e.y = ny;
-    } else {
-      e.dx *= -1; e.dy *= -1;
-    }
-  });
+    moveEntity(e, e.vx*dt, 0, R);
+    moveEntity(e, 0, e.vy*dt, R);
+  }
 }
 
-// ---------- 碰撞检测 ----------
-function checkCollisions() {
-  // 碰到敌人
-  for (const e of enemies) {
-    if (e.x === player.x && e.y === player.y) {
-      state = 'dead';
-      msg = '💀 你被抓住了！按任意键重来';
-      return;
+// ---------- 判定 ----------
+function check() {
+  for (const e of enemies)
+    if (Math.hypot(e.x-player.x, e.y-player.y) < R*2) {
+      state = 'dead'; return;
     }
-  }
-  // 到达终点
-  if (player.x === goal.x && player.y === goal.y) {
-    state = 'win';
-    msg = '🎉 恭喜通关！按任意键再来一局';
-  }
+  if (Math.hypot(goal.x-player.x, goal.y-player.y) < 2.2) state = 'win';
 }
 
 // ---------- 绘制 ----------
-function roundRect(x, y, w, h, r) {
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.lineTo(x + w - r, y);
-  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
-  ctx.lineTo(x + w, y + h - r);
-  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-  ctx.lineTo(x + r, y + h);
-  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
-  ctx.lineTo(x, y + r);
-  ctx.quadraticCurveTo(x, y, x + r, y);
-  ctx.closePath();
-}
-
 function draw() {
-  ctx.clearRect(0, 0, W, H);
-
-  // 网格
-  ctx.strokeStyle = 'rgba(255,255,255,0.04)';
+  ctx.clearRect(0,0,SIZE,SIZE);
+  // 地面网格（1m）
+  ctx.strokeStyle = 'rgba(255,255,255,0.035)';
   ctx.lineWidth = 1;
-  for (let c = 0; c <= COLS; c++) {
-    ctx.beginPath(); ctx.moveTo(c*TILE, 0); ctx.lineTo(c*TILE, H); ctx.stroke();
+  for (let i = 0; i <= M; i += 5) {
+    ctx.beginPath(); ctx.moveTo(i*S,0); ctx.lineTo(i*S,SIZE); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0,i*S); ctx.lineTo(SIZE,i*S); ctx.stroke();
   }
-  for (let r = 0; r <= ROWS; r++) {
-    ctx.beginPath(); ctx.moveTo(0, r*TILE); ctx.lineTo(W, r*TILE); ctx.stroke();
+  // 墙
+  for (const w of walls) {
+    const x = w.x*S, y = w.y*S, s = w.w*S;
+    ctx.fillStyle = '#3b4371';
+    ctx.fillRect(x, y, s, s);
+    ctx.strokeStyle = '#5a6b8c';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x+1, y+1, s-2, s-2);
   }
+  // 终点
+  const t = Date.now()/350, pulse = 0.5+0.5*Math.sin(t);
+  const gx = goal.x*S, gy = goal.y*S;
+  ctx.beginPath(); ctx.arc(gx, gy, (2.4+pulse*0.5)*S, 0, Math.PI*2);
+  ctx.fillStyle = `rgba(46,204,113,${0.2+pulse*0.18})`; ctx.fill();
+  ctx.lineWidth = 3; ctx.strokeStyle = '#2ecc71'; ctx.stroke();
+  ctx.beginPath(); ctx.arc(gx, gy, 1.1*S, 0, Math.PI*2);
+  ctx.fillStyle = '#2ecc71'; ctx.fill();
 
-  // 终点 — 绿色脉冲圈
-  const t = Date.now() / 400;
-  const pulse = 0.5 + 0.5 * Math.sin(t);
-  const gx = goal.x * TILE + TILE/2, gy = goal.y * TILE + TILE/2;
-  ctx.beginPath();
-  ctx.arc(gx, gy, TILE/2 - 4 + pulse * 3, 0, Math.PI * 2);
-  ctx.fillStyle = `rgba(46, 204, 113, ${0.25 + pulse * 0.2})`;
-  ctx.fill();
-  ctx.lineWidth = 3;
-  ctx.strokeStyle = '#2ecc71';
-  ctx.stroke();
-  // 内圈
-  ctx.beginPath();
-  ctx.arc(gx, gy, TILE/4, 0, Math.PI * 2);
-  ctx.fillStyle = '#2ecc71';
-  ctx.fill();
-
-  // 敌人 — 红色方块
-  enemies.forEach(e => {
-    const ex = e.x * TILE + 3, ey = e.y * TILE + 3;
-    const sz = TILE - 6;
+  // 敌人
+  for (const e of enemies) {
+    const ex = e.x*S, ey = e.y*S, r = R*S;
     ctx.fillStyle = '#e74c3c';
-    roundRect(ex, ey, sz, sz, 6);
-    ctx.fill();
-    // 眼睛
+    ctx.beginPath(); ctx.rect(ex-r, ey-r, r*2, r*2); ctx.fill();
+    ctx.strokeStyle = '#922b21'; ctx.lineWidth = 2;
+    ctx.strokeRect(ex-r, ey-r, r*2, r*2);
     ctx.fillStyle = '#fff';
-    const cx = ex + sz/2, cy = ey + sz/2;
-    const off = 5;
-    const exd = e.dx * 2, eyd = e.dy * 2;
-    ctx.beginPath(); ctx.arc(cx - off + exd, cy - 3 + eyd, 3, 0, Math.PI*2); ctx.fill();
-    ctx.beginPath(); ctx.arc(cx + off + exd, cy - 3 + eyd, 3, 0, Math.PI*2); ctx.fill();
-    ctx.fillStyle = '#000';
-    ctx.beginPath(); ctx.arc(cx - off + exd + e.dx, cy - 3 + eyd + e.dy, 1.5, 0, Math.PI*2); ctx.fill();
-    ctx.beginPath(); ctx.arc(cx + off + exd + e.dx, cy - 3 + eyd + e.dy, 1.5, 0, Math.PI*2); ctx.fill();
-  });
-
-  // 玩家 — 蓝色圆圈
-  const px = player.x * TILE + TILE/2, py = player.y * TILE + TILE/2;
-  ctx.beginPath();
-  ctx.arc(px, py, TILE/2 - 5, 0, Math.PI * 2);
-  ctx.fillStyle = '#3498db';
-  ctx.fill();
-  ctx.lineWidth = 2;
-  ctx.strokeStyle = '#2980b9';
-  ctx.stroke();
-  // 眼睛
+    const fx = Math.sign(e.vx), fy = Math.sign(e.vy);
+    ctx.beginPath(); ctx.arc(ex-3+fx*2, ey-3+fy*2, 2.4, 0, Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.arc(ex+3+fx*2, ey-3+fy*2, 2.4, 0, Math.PI*2); ctx.fill();
+  }
+  // 玩家
+  const px = player.x*S, py = player.y*S, pr = R*S;
+  ctx.beginPath(); ctx.arc(px, py, pr+3, 0, Math.PI*2);
+  ctx.fillStyle = 'rgba(52,152,219,0.25)'; ctx.fill();
+  ctx.beginPath(); ctx.arc(px, py, pr, 0, Math.PI*2);
+  ctx.fillStyle = dragging ? '#5dade2' : '#3498db'; ctx.fill();
+  ctx.lineWidth = 2; ctx.strokeStyle = '#1f618d'; ctx.stroke();
   ctx.fillStyle = '#fff';
-  ctx.beginPath(); ctx.arc(px - 4, py - 2, 3, 0, Math.PI*2); ctx.fill();
-  ctx.beginPath(); ctx.arc(px + 4, py - 2, 3, 0, Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.arc(px-3.5, py-2.5, 2.6, 0, Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.arc(px+3.5, py-2.5, 2.6, 0, Math.PI*2); ctx.fill();
   ctx.fillStyle = '#000';
-  ctx.beginPath(); ctx.arc(px - 4, py - 2, 1.5, 0, Math.PI*2); ctx.fill();
-  ctx.beginPath(); ctx.arc(px + 4, py - 2, 1.5, 0, Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.arc(px-3.5, py-2.5, 1.3, 0, Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.arc(px+3.5, py-2.5, 1.3, 0, Math.PI*2); ctx.fill();
 
-  // 结束/胜利覆盖层
   if (state !== 'play') {
-    ctx.fillStyle = 'rgba(0,0,0,0.6)';
-    ctx.fillRect(0, 0, W, H);
-    ctx.fillStyle = state === 'win' ? '#2ecc71' : '#e74c3c';
-    ctx.font = 'bold 28px WenQuanYi Micro Hei, sans-serif';
+    ctx.fillStyle = 'rgba(0,0,0,0.62)'; ctx.fillRect(0,0,SIZE,SIZE);
     ctx.textAlign = 'center';
-    ctx.fillText(state === 'win' ? '🎉 通关！' : '💀 游戏结束', W/2, H/2 - 10);
-    ctx.fillStyle = '#ccc';
+    ctx.fillStyle = state === 'win' ? '#2ecc71' : '#e74c3c';
+    ctx.font = 'bold 30px WenQuanYi Micro Hei, sans-serif';
+    ctx.fillText(state === 'win' ? '🎉 抵达终点！' : '💀 被敌人抓住了', SIZE/2, SIZE/2-8);
+    ctx.fillStyle = '#ddd';
     ctx.font = '16px WenQuanYi Micro Hei, sans-serif';
-    ctx.fillText('按任意键重新开始', W/2, H/2 + 24);
+    const sec = ((performance.now()-startTime)/1000).toFixed(1);
+    ctx.fillText(state === 'win' ? `用时 ${sec} 秒` : `坚持了 ${sec} 秒`, SIZE/2, SIZE/2+22);
+    ctx.fillStyle = '#8ea3c0';
+    ctx.fillText('点击屏幕重新开始', SIZE/2, SIZE/2+48);
     ctx.textAlign = 'left';
   }
 }
 
-// ---------- 重新开始 ----------
-document.addEventListener('keydown', e => {
-  if (state !== 'play') init();
-});
-canvas.addEventListener('mousedown', () => { if (state !== 'play') init(); });
-canvas.addEventListener('touchstart', () => { if (state !== 'play') init(); }, { passive: true });
-
 // ---------- 主循环 ----------
-function loop() {
-  updateEnemies();
-  checkCollisions();
+let prev = performance.now();
+function loop(now) {
+  const dt = Math.min(0.05, (now - prev)/1000);
+  prev = now;
+  if (state === 'play') {
+    updateEnemies(dt);
+    check();
+    timeEl.textContent = ((now - startTime)/1000).toFixed(1);
+  }
   draw();
   requestAnimationFrame(loop);
 }
-
-init();
-loop();
+reset();
+requestAnimationFrame(loop);
 </script>
 </body>
 </html>
