@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>小游戏 - 抵达绿圈</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    min-height: 100vh; background: #1a1a2e;
+    font-family: 'WenQuanYi Micro Hei', sans-serif;
+    overflow: hidden;
+  }
+  h1 { color: #e0e0e0; margin-bottom: 10px; font-size: 22px; }
+  #info { color: #aaa; margin-bottom: 8px; font-size: 14px; }
+  canvas {
+    border: 2px solid #444;
+    border-radius: 8px;
+    background: #16213e;
+    touch-action: none;
+  }
+  #hint { color: #666; margin-top: 10px; font-size: 12px; }
+  /* 移动端方向键 */
+  #pad {
+    display: none;
+    margin-top: 16px;
+    gap: 4px;
+    grid-template-columns: repeat(3, 60px);
+    grid-template-rows: repeat(3, 60px);
+  }
+  #pad button {
+    width: 60px; height: 60px;
+    font-size: 24px;
+    border: none; border-radius: 10px;
+    background: #0f3460; color: #e0e0e0;
+    cursor: pointer;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  #pad button:active { background: #1a5a9e; }
+  .pad-up    { grid-column: 2; grid-row: 1; }
+  .pad-left  { grid-column: 1; grid-row: 2; }
+  .pad-down  { grid-column: 2; grid-row: 2; }
+  .pad-right { grid-column: 3; grid-row: 2; }
+
+  @media (max-width: 600px) {
+    #pad { display: grid; }
+  }
+</style>
+</head>
+<body>
+<h1>🎮 抵达绿圈</h1>
+<div id="info">用 WASD / 方向键 或 屏幕按钮 移动</div>
+<canvas id="game" width="480" height="480"></canvas>
+<div id="hint">🔵 你 · 🔴 敌人 · 🟢 终点</div>
+
+<div id="pad">
+  <button class="pad-up"    ontouchstart="move('up')"    onmousedown="move('up')">▲</button>
+  <button class="pad-left"  ontouchstart="move('left')"  onmousedown="move('left')">◀</button>
+  <button class="pad-down"  ontouchstart="move('down')"  onmousedown="move('down')">▼</button>
+  <button class="pad-right" ontouchstart="move('right')" onmousedown="move('right')">▶</button>
+</div>
+
+<script>
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const W = canvas.width, H = canvas.height;
+const TILE = 40;          // 格子大小
+const COLS = W / TILE;    // 12
+const ROWS = H / TILE;    // 12
+
+// ---------- 游戏状态 ----------
+let player, enemies, goal, state, msg;
+let enemyTimer = 0;
+const ENEMY_SPEED = 0.04;  // 每帧移动概率（越小越慢）
+
+function rand(a, b) { return Math.floor(Math.random() * (b - a + 1)) + a; }
+
+function init() {
+  player = { x: 1, y: 1 };
+  goal   = { x: COLS - 2, y: ROWS - 2 };
+  enemies = [];
+  for (let i = 0; i < 4; i++) {
+    enemies.push(spawnEnemy());
+  }
+  state = 'play'; // play | dead | win
+  msg = '';
+}
+
+function spawnEnemy() {
+  let ex, ey;
+  do {
+    ex = rand(2, COLS - 2);
+    ey = rand(2, ROWS - 2);
+  } while (
+    (ex === player.x && ey === player.y) ||
+    (ex === goal.x && ey === goal.y)
+  );
+  const dirs = [[1,0],[-1,0],[0,1],[0,-1]];
+  const [dx, dy] = dirs[rand(0,3)];
+  return { x: ex, y: ey, dx, dy };
+}
+
+// ---------- 输入 ----------
+const keyMap = {
+  ArrowUp:'up', ArrowDown:'down', ArrowLeft:'left', ArrowRight:'right',
+  w:'up', s:'down', a:'left', d:'right', W:'up', S:'down', A:'left', D:'right'
+};
+
+function tryMove(dx, dy) {
+  if (state !== 'play') return;
+  const nx = player.x + dx, ny = player.y + dy;
+  if (nx >= 0 && nx < COLS && ny >= 0 && ny < ROWS) {
+    player.x = nx; player.y = ny;
+  }
+}
+
+document.addEventListener('keydown', e => {
+  const dir = keyMap[e.key];
+  if (dir === 'up')    tryMove(0, -1);
+  if (dir === 'down')  tryMove(0,  1);
+  if (dir === 'left')  tryMove(-1, 0);
+  if (dir === 'right') tryMove(1,  0);
+});
+
+function move(dir) {
+  if (dir === 'up')    tryMove(0, -1);
+  if (dir === 'down')  tryMove(0,  1);
+  if (dir === 'left')  tryMove(-1, 0);
+  if (dir === 'right') tryMove(1,  0);
+}
+
+// ---------- 敌人 AI ----------
+function updateEnemies() {
+  if (state !== 'play') return;
+  enemyTimer++;
+  // 每隔几帧尝试移动一次
+  if (enemyTimer < 12) return;
+  enemyTimer = 0;
+
+  enemies.forEach(e => {
+    if (Math.random() > 0.65) {
+      // 随机转向
+      const dirs = [[1,0],[-1,0],[0,1],[0,-1]];
+      const [dx, dy] = dirs[rand(0,3)];
+      e.dx = dx; e.dy = dy;
+    }
+    const nx = e.x + e.dx, ny = e.y + e.dy;
+    if (nx >= 0 && nx < COLS && ny >= 0 && ny < ROWS) {
+      e.x = nx; e.y = ny;
+    } else {
+      e.dx *= -1; e.dy *= -1;
+    }
+  });
+}
+
+// ---------- 碰撞检测 ----------
+function checkCollisions() {
+  // 碰到敌人
+  for (const e of enemies) {
+    if (e.x === player.x && e.y === player.y) {
+      state = 'dead';
+      msg = '💀 你被抓住了！按任意键重来';
+      return;
+    }
+  }
+  // 到达终点
+  if (player.x === goal.x && player.y === goal.y) {
+    state = 'win';
+    msg = '🎉 恭喜通关！按任意键再来一局';
+  }
+}
+
+// ---------- 绘制 ----------
+function roundRect(x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+  ctx.lineTo(x + w, y + h - r);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  ctx.lineTo(x + r, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+  ctx.lineTo(x, y + r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.closePath();
+}
+
+function draw() {
+  ctx.clearRect(0, 0, W, H);
+
+  // 网格
+  ctx.strokeStyle = 'rgba(255,255,255,0.04)';
+  ctx.lineWidth = 1;
+  for (let c = 0; c <= COLS; c++) {
+    ctx.beginPath(); ctx.moveTo(c*TILE, 0); ctx.lineTo(c*TILE, H); ctx.stroke();
+  }
+  for (let r = 0; r <= ROWS; r++) {
+    ctx.beginPath(); ctx.moveTo(0, r*TILE); ctx.lineTo(W, r*TILE); ctx.stroke();
+  }
+
+  // 终点 — 绿色脉冲圈
+  const t = Date.now() / 400;
+  const pulse = 0.5 + 0.5 * Math.sin(t);
+  const gx = goal.x * TILE + TILE/2, gy = goal.y * TILE + TILE/2;
+  ctx.beginPath();
+  ctx.arc(gx, gy, TILE/2 - 4 + pulse * 3, 0, Math.PI * 2);
+  ctx.fillStyle = `rgba(46, 204, 113, ${0.25 + pulse * 0.2})`;
+  ctx.fill();
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = '#2ecc71';
+  ctx.stroke();
+  // 内圈
+  ctx.beginPath();
+  ctx.arc(gx, gy, TILE/4, 0, Math.PI * 2);
+  ctx.fillStyle = '#2ecc71';
+  ctx.fill();
+
+  // 敌人 — 红色方块
+  enemies.forEach(e => {
+    const ex = e.x * TILE + 3, ey = e.y * TILE + 3;
+    const sz = TILE - 6;
+    ctx.fillStyle = '#e74c3c';
+    roundRect(ex, ey, sz, sz, 6);
+    ctx.fill();
+    // 眼睛
+    ctx.fillStyle = '#fff';
+    const cx = ex + sz/2, cy = ey + sz/2;
+    const off = 5;
+    const exd = e.dx * 2, eyd = e.dy * 2;
+    ctx.beginPath(); ctx.arc(cx - off + exd, cy - 3 + eyd, 3, 0, Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.arc(cx + off + exd, cy - 3 + eyd, 3, 0, Math.PI*2); ctx.fill();
+    ctx.fillStyle = '#000';
+    ctx.beginPath(); ctx.arc(cx - off + exd + e.dx, cy - 3 + eyd + e.dy, 1.5, 0, Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.arc(cx + off + exd + e.dx, cy - 3 + eyd + e.dy, 1.5, 0, Math.PI*2); ctx.fill();
+  });
+
+  // 玩家 — 蓝色圆圈
+  const px = player.x * TILE + TILE/2, py = player.y * TILE + TILE/2;
+  ctx.beginPath();
+  ctx.arc(px, py, TILE/2 - 5, 0, Math.PI * 2);
+  ctx.fillStyle = '#3498db';
+  ctx.fill();
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = '#2980b9';
+  ctx.stroke();
+  // 眼睛
+  ctx.fillStyle = '#fff';
+  ctx.beginPath(); ctx.arc(px - 4, py - 2, 3, 0, Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.arc(px + 4, py - 2, 3, 0, Math.PI*2); ctx.fill();
+  ctx.fillStyle = '#000';
+  ctx.beginPath(); ctx.arc(px - 4, py - 2, 1.5, 0, Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.arc(px + 4, py - 2, 1.5, 0, Math.PI*2); ctx.fill();
+
+  // 结束/胜利覆盖层
+  if (state !== 'play') {
+    ctx.fillStyle = 'rgba(0,0,0,0.6)';
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = state === 'win' ? '#2ecc71' : '#e74c3c';
+    ctx.font = 'bold 28px WenQuanYi Micro Hei, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(state === 'win' ? '🎉 通关！' : '💀 游戏结束', W/2, H/2 - 10);
+    ctx.fillStyle = '#ccc';
+    ctx.font = '16px WenQuanYi Micro Hei, sans-serif';
+    ctx.fillText('按任意键重新开始', W/2, H/2 + 24);
+    ctx.textAlign = 'left';
+  }
+}
+
+// ---------- 重新开始 ----------
+document.addEventListener('keydown', e => {
+  if (state !== 'play') init();
+});
+canvas.addEventListener('mousedown', () => { if (state !== 'play') init(); });
+canvas.addEventListener('touchstart', () => { if (state !== 'play') init(); }, { passive: true });
+
+// ---------- 主循环 ----------
+function loop() {
+  updateEnemies();
+  checkCollisions();
+  draw();
+  requestAnimationFrame(loop);
+}
+
+init();
+loop();
+</script>
+</body>
+</html>
